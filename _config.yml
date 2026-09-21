@@ -1,0 +1,14 @@
+title: "It Ran. Did It Work?"
+tagline: "Measured findings about what cloud platforms actually do."
+author: Vamsi Atluri
+description: "Measured findings about infrastructure — what the platform actually does, as opposed to what it documents. Every claim tested against a live system with a control."
+url: "https://vatluri-tools.github.io"
+permalink: /:year/:month/:day/:title/
+markdown: kramdown
+kramdown:
+  input: GFM
+  syntax_highlighter: rouge
+plugins:
+  - jekyll-feed
+  - jekyll-sitemap
+exclude: [README.md, Gemfile, Gemfile.lock]
