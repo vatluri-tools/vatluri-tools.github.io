@@ -2,6 +2,7 @@
 layout: default
 ---
 <p class="intro">Most infrastructure tooling answers <em>did the API accept the call</em>. That question can come back clean while the thing you care about is broken. These are findings from asking the other question — and every one was measured against a live system with a control that could tell a real result from a broken instrument.</p>
+{% if site.posts.size == 0 %}<p class="empty">First post lands shortly.</p>{% endif %}
 <ul class="posts">
 {% for post in site.posts %}
   <li>

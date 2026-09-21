@@ -60,3 +60,4 @@ footer.site{margin-top:4rem;padding-top:1.5rem;padding-bottom:4rem;border-top:1p
 footer.site a{color:var(--faint)}
 a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 @media (max-width:600px){body{font-size:17px}.post table{font-size:.84rem}}
+.empty{font-family:var(--f-mono);font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
