@@ -1,5 +1,6 @@
 ---
 layout: post
+date: 2026-09-28
 title: "I put ten invalid parameters into a guarded CloudFormation template. All ten were accepted."
 description: "The Rules section passes cfn-lint, passes validate-template, and enforces nothing on a plain CreateStack. Here is the measurement, with the control that proves the check could have caught it."
 ---

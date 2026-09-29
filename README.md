@@ -13,6 +13,7 @@ Built with Jekyll on GitHub Pages — push to `main` and it deploys.
 Drafts live in `_drafts/` and are not built. To publish one:
 
 ```
+mkdir -p _posts                                        # git removes it when empty
 git mv _drafts/<name>.md _posts/YYYY-MM-DD-<name>.md   # date it
 # add `date: YYYY-MM-DD` back to the front matter
 git commit -am "Publish: <title>" && git push
