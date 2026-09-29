@@ -1,5 +1,6 @@
 ---
 layout: post
+date: 2026-09-29
 title: "create-stack exits 0 when your guardrail rejects the stack"
 description: "CloudFormation has two kinds of parameter validation. One fails your CLI immediately; the other returns success and rolls the stack back. I learned the difference by nearly publishing the opposite."
 ---
