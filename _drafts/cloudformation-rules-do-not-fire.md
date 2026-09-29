@@ -1,111 +1,114 @@
 ---
 layout: post
-title: "I put ten invalid parameters into a guarded CloudFormation template. All ten were accepted."
-description: "The Rules section passes cfn-lint, passes validate-template, and enforces nothing on a plain CreateStack. Here is the measurement, with the control that proves the check could have caught it."
+title: "create-stack exits 0 when your guardrail rejects the stack"
+description: "CloudFormation has two kinds of parameter validation. One fails your CLI immediately; the other returns success and rolls the stack back. I learned the difference by nearly publishing the opposite."
 ---
 
-I had four CloudFormation templates with a `Rules:` block. Assertions on the parameters —
-no `$Latest` for a version pin, no empty certificate ARN, no break-glass SSH from
-`0.0.0.0/0`. They passed `cfn-lint`. They passed `aws cloudformation validate-template`.
+I spent a week telling people that a check must probe the invariant rather than trust an API
+response. Then I ran a measurement that trusted an API response, reached the wrong conclusion,
+wrote it up, and published it.
 
-Then I tried to break them on purpose, which is the only way to find out whether a guard
-is a guard.
+This is what the measurement should have been, and the finding that came out when I did it
+properly — which is more useful than the one I thought I had.
 
-**Ten probes with deliberately invalid parameters. All ten created the stack.**
+## The thing I was about to publish
 
-`$Latest`. `$Default`. An empty OIDC environment. An empty certificate ARN. An empty
-hostname list. SSH open to the entire internet. Every one accepted, stack created,
-exit 0.
+Four CloudFormation templates with a `Rules:` block. Assertions on the parameters: no `$Latest`
+for a version pin, no empty certificate ARN, no SSH from `0.0.0.0/0`.
 
-## The part that makes it a finding rather than a bad afternoon
+I fed them ten deliberately invalid parameter sets. All ten came back clean — `create-stack`
+returned success, exit 0, every time. Conclusion: `Rules:` is a Service Catalog feature that
+does nothing in plain CloudFormation, and anyone relying on it has no guardrails.
 
-The controls were indistinguishable from the failures.
+That conclusion was wrong.
 
-That is the tell, and it's the only reason I trust this result. If I had only run the ten
-bad inputs and watched them succeed, the honest conclusion would have been "something in
-my test setup is wrong" — which, four separate times in the same week, it had been. A CLI
-parse error, a duplicate stack name, a diagnostic I'd thrown away. Each one produced a
-result that looked exactly like a finding.
+## What the measurement should have looked like
 
-So the question is never "did the bad input get rejected." It's **"can this experiment
-tell the difference between a working guard and a broken instrument?"** Here it could,
-and the answer was that `Rules:` never fired at all.
+Six cases, each one there to kill a specific alternative explanation. The fixture is a single
+`AWS::CloudFormation::WaitConditionHandle` — no VPC, no compute, nothing billable.
 
-## Why
+| | what it tests | `create-stack` | **final stack state** |
+|---|---|---|---|
+| **A** | violates the rule, no other guard | ACCEPTED | **ROLLBACK_COMPLETE** |
+| **B** | satisfies the rule — control | ACCEPTED | CREATE_COMPLETE |
+| **C** | `Rules` block deleted — control | ACCEPTED | CREATE_COMPLETE |
+| **D** | `AllowedValues` instead — instrument check | **REFUSED** | — |
+| **E** | no `RuleCondition`, so it always applies | ACCEPTED | **ROLLBACK_COMPLETE** |
+| **F** | JSON, long-form functions, no YAML tags | ACCEPTED | **ROLLBACK_COMPLETE** |
 
-AWS documents it, in a sentence that is easy to read past:
+And from `describe-stack-events` on A:
 
-> assertions are evaluated when a **provisioned product** is created or updated
+```
+Parameter validation failed: assertion error: For a production environment,
+the instance type must be t3.large. Rollback requested by user.
+```
 
-"Provisioned product" is Service Catalog vocabulary. `Rules:` is a Service Catalog feature
-that lives in the CloudFormation template schema. Call `CreateStack` directly and nothing
-evaluates it. Nothing errors either — that's the problem. An unenforced guard and an
-enforced guard that passes look identical from the outside.
+That is my own `AssertDescription`, read back to me. **The guardrail fired.** It fired in every
+case that violated it and in none that didn't.
 
-If you are using `Rules:` for guardrails outside Service Catalog, you do not have
-guardrails. You have a comment with unusual syntax.
+Each control is there for a reason. **C** proves the rollback came from the rule and not from
+something else in the template. **E** kills "your `RuleCondition` evaluated false so the
+assertion never ran." **F** kills "your YAML shorthand tags didn't parse." And **D** is the one
+that matters most — it's the instrument check, an `AllowedValues` constraint that is known to be
+enforced. If D had also been accepted, my harness couldn't observe a refusal at all and none of
+the other rows would mean anything.
 
-## What actually works
+My original ten-probe run had no D. That's the whole story.
 
-Parameter-level constraints. Same templates, real enforcement, measured the same way:
+## The actual finding
 
-| parameter value | constraint | result |
+CloudFormation has **two parameter-validation mechanisms with completely different observable
+signatures**, and nothing in the docs puts them side by side:
+
+| | when it rejects | what your shell sees |
 |---|---|---|
-| `$Latest` / `$Default` | `AllowedPattern: '^[0-9]+$'` | **REFUSED** — "failed to satisfy constraint" |
-| `1` | same | **ACCEPTED** — the control |
-| `''` | `MinLength: 1` | **REFUSED** — "must contain at least 1 character" |
+| `AllowedValues`, `AllowedPattern`, `MinLength` | **synchronously**, at the API call | `create-stack` exits **non-zero** with `ValidationError` |
+| `Rules:` assertions | **asynchronously**, during creation | `create-stack` exits **0**, then the stack rolls back |
 
-`AllowedPattern` also works on `CommaDelimitedList`, which I assumed it wouldn't and
-checked anyway. An empty member is refused with *"Each value of parameter … failed to
-satisfy constraint."*
+So this line is a lie for half of CloudFormation's own validation features:
 
-To reject `0.0.0.0/0` without regex lookahead, require a first octet of 1–255:
-
-```
-^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.([0-9]{1,3}\.){2}[0-9]{1,3}/([0-9]|[1-2][0-9]|3[0-2])$
+```bash
+aws cloudformation create-stack ... && echo "guardrails passed"
 ```
 
-## A second thing fell out of this
+`create-stack` returning success means CloudFormation **accepted your request**. For a `Rules:`
+assertion the evaluation happens after that, during stack creation, and the failure surfaces as
+a rollback. If your pipeline checks `$?` and moves on, a rejected stack looks exactly like an
+accepted one — and if you're checking whether a *guardrail works*, an accepted stack looks
+exactly like a guardrail that never fired.
 
-While fixing the templates I hit the inverse failure:
+That's the trap, and it's worse than a guardrail that doesn't exist. A missing guardrail fails
+open and you find out. This one fails closed and reports open.
 
-```
-cfn-lint                                  -> exit 0, zero output
-aws cloudformation validate-template      -> Template format error:
-    Following functions are not supported in the Rules block: [Fn::Join]
-```
+## Two things I'd do differently
 
-**The linter is not the oracle. The service is.** `cfn-lint` returned a clean exit on a
-template CloudFormation itself rejects. Worth knowing which intrinsics are legal in
-`Rules` if you use it at all: `And`, `Contains`, `EachMemberEquals`, `EachMemberIn`,
-`Equals`, `If`, `Not`, `Or`, `RefAll`, `ValueOf`, `ValueOfAll`, `Ref`. Not `Fn::Join`,
-not `Fn::Sub`, not `Fn::Select`.
+**Every probe needs a case that must fail.** Ten inputs that all came back the same told me
+nothing, and I read it as a finding because the finding was interesting. One `AllowedValues`
+control would have shown me my harness could see refusals — which would have made the ten
+silent results a question rather than an answer.
 
-## The Terraform equivalent, since I checked that too
+**"The command succeeded" and "the thing I wanted happened" are different observations.**
+I know this. I'd written it down. I checked `$?` anyway, because checking `$?` is what your
+fingers do.
 
-Not all three of Terraform's assertion mechanisms do the same job, and the difference
-matters:
+Worth adding: when I first doubted the result, I went looking for documentation and found an
+AWS sample repo that contradicted me. I nearly settled it there. That would have been right by
+luck — a doc search is not a measurement, and the experiment took four minutes and cost nothing.
+If the question is empirical and the fixture is cheap, build the fixture.
 
-| | when it runs | on failure |
-|---|---|---|
-| `validation` on a variable | before anything is created | refuses the input — cheapest |
-| `postcondition` | at apply, needs `self` | **prevents the resource** |
-| `check` block | at plan | **warns only** |
+## The bits that held up
 
-Measured, with a control: SSH from `0.0.0.0/0` exited 1 with *Resource postcondition
-failed* and the rule was **absent from state**. The control — SSH from `10.0.0.0/8` —
-applied 8 resources cleanly. So `postcondition` genuinely prevents rather than reporting
-after AWS has already created the thing.
+Measured the same way, with controls that discriminated:
 
-The catch that caught me: three of four assertions I'd written read `var.*` — their own
-inputs — rather than the created resource. An assertion that compares a value you passed
-in to the value you passed in is a round trip, not a check. It passes forever.
+- `AllowedValues` / `AllowedPattern` / `MinLength` **are** enforced synchronously. `AllowedPattern`
+  also works on `CommaDelimitedList` — an empty member is refused with *"Each value of parameter …
+  failed to satisfy constraint."*
+- `cfn-lint` returned **exit 0** on a template that `aws cloudformation validate-template` rejects
+  outright — `Fn::Join` isn't legal inside `Rules`. The linter is not the oracle. The service is.
+- Legal intrinsics in `Rules`: `And`, `Contains`, `EachMemberEquals`, `EachMemberIn`, `Equals`,
+  `If`, `Not`, `Or`, `RefAll`, `ValueOf`, `ValueOfAll`, `Ref`. Not `Fn::Join`, `Fn::Sub`,
+  `Fn::Select`.
 
-## The rule I took away
-
-**Never record a guard as working until it has fired on a bad input and a control has
-passed on a good one.**
-
-A guard that has only ever been given valid input has told you nothing, and it will keep
-telling you nothing right up until the day it matters. Both halves are required — the
-failure proves it can fail, the control proves the failure meant something.
+If you want synchronous rejection, use parameter constraints — failing at the API beats creating
+a stack and rolling it back. But do it because the failure mode is better, not because `Rules:`
+doesn't work. It works. I just couldn't see it.
