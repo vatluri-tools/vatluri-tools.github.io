@@ -1,5 +1,6 @@
 ---
 layout: post
+date: 2026-12-01
 title: "My deploy said Deployed. ECS was still serving the old version."
 description: "A step finishing is not proof that it worked. The fix is a third outcome — proven, failed, or not proven — and a refusal to print a status word until the real world agrees."
 ---
@@ -100,6 +101,6 @@ good one. The failure proves it can fail. The control proves the failure meant s
 
 ---
 
-*I build [Blayde](https://blayde.app), which deploys to your own AWS and holds itself to the rule
-above — no status word is shown until the real world agrees with it. It is the rule that caught
+*I build [Blayde](https://blayde.app/operate#heal), which deploys to your own AWS and holds itself
+to the rule above — no status word is shown until the real world agrees with it. It is what caught
 the deploy in the first paragraph, before a customer could.*
